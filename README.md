@@ -96,6 +96,7 @@ With no paths, `ditch` scans the current directory. Each path must be a director
 | `--skip <KINDS>` | Ignore these project kinds, comma-separated. |
 | `--exclude <NAMES>` | Directory names never to descend into, comma-separated. |
 | `--min-size-mb <N>` | Leave directories smaller than `N` megabytes alone. Default `0`. |
+| `--min-age-days <N>` | Leave projects alone that changed in the last `N` days. Default `0`, which checks nothing. |
 | `--list-kinds` | Print the supported kinds and exit. |
 | `--config <PATH>` | Load extra rules from this file instead of `./ditch.toml`. |
 | `-h`, `--help` | Print help. |
@@ -129,10 +130,16 @@ Skip a vendored tree and a data directory by name, at any depth:
 ditch -n --exclude vendor,datasets ~/src
 ```
 
+Only clean projects you have not touched for a month, so the ones you are working on keep their build output:
+
+```sh
+ditch -n --min-age-days 30 ~/src
+```
+
 Delete without a prompt, for a script or a cron job:
 
 ```sh
-ditch -y --min-size-mb 50 ~/src
+ditch -y --min-size-mb 50 --min-age-days 30 ~/src
 ```
 
 List every kind the binary knows about, including rules loaded from `ditch.toml`:
@@ -263,6 +270,16 @@ Once a directory matches, it is not scanned further. Nested projects inside `tar
 Matches are sized in parallel, then printed largest first, with a per-kind summary. On Unix the size is allocated disk usage, and a hard-linked file is counted once. Cargo hard-links binaries inside `target/`, so the number tracks what you would get back. Elsewhere the size is the sum of file lengths.
 
 `--min-size-mb` is applied before the prompt. Directories under the threshold are not listed and not deleted.
+
+`--min-age-days` looks at the project, not at the matched directory. The project is the directory with the marker in it, and its age is the time since the newest file anywhere inside it changed. Build output counts, so a build or a test run keeps a project current. `.git` does not count, because editors fetch in the background, and directories named in `--exclude` do not count either. All matches in one project stay or go together. When part of the project cannot be read, or a file time lies in the future, the project is left alone.
+
+Age means changed, not used. A project you only run, without editing or rebuilding it, looks idle. Its `node_modules` is removed, and the next start needs an `npm install`. `ditch` says how many directories it left alone:
+
+```text
+Leaving 12 directories alone: their projects changed in the last 30 days, or could not be fully read.
+```
+
+The check reads every file in each matching project, so a scan with `--min-age-days` takes longer than one without.
 
 ## Exit status
 

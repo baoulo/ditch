@@ -1,3 +1,4 @@
+mod age;
 mod rules;
 
 use std::collections::{BTreeMap, HashSet};
@@ -5,6 +6,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::SystemTime;
 
 use clap::Parser;
 use rayon::prelude::*;
@@ -42,6 +44,10 @@ struct Cli {
     /// Hide entries smaller than this many megabytes
     #[arg(long, default_value_t = 0.0)]
     min_size_mb: f64,
+
+    /// Leave projects alone that changed in the last N days (0 checks nothing)
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    min_age_days: u64,
 
     /// List the supported project kinds and what they clean, then exit
     #[arg(long)]
@@ -115,6 +121,25 @@ fn main() -> ExitCode {
             continue;
         }
         scan(root, &rules, &cli.exclude, &mut found);
+    }
+
+    if cli.min_age_days > 0 {
+        let (idle, left_out) =
+            age::only_idle(found, cli.min_age_days, &cli.exclude, SystemTime::now());
+        if left_out > 0 {
+            let (dirs, projects) = match left_out {
+                1 => ("directory", "its project"),
+                _ => ("directories", "their projects"),
+            };
+            let days = match cli.min_age_days {
+                1 => "1 day".to_string(),
+                n => format!("{n} days"),
+            };
+            eprintln!(
+                "Leaving {left_out} {dirs} alone: {projects} changed in the last {days}, or could not be fully read."
+            );
+        }
+        found = idle;
     }
 
     let min_size = (cli.min_size_mb * 1024.0 * 1024.0) as u64;
