@@ -72,6 +72,7 @@ fn main() -> ExitCode {
     rules.extend(user_rules);
 
     if cli.list_kinds {
+        let width = kind_width(rules.iter().map(|r| r.kind.as_str()));
         for rule in &rules {
             let markers = if rule.markers.is_empty() {
                 "(anywhere)".to_string()
@@ -79,7 +80,7 @@ fn main() -> ExitCode {
                 rule.markers.join(", ")
             };
             println!(
-                "{:<8} {:<45} -> {}",
+                "{:<width$} {:<45} -> {}",
                 rule.kind,
                 markers,
                 rule.dirs.join(", ")
@@ -134,10 +135,16 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    let width = kind_width(targets.iter().map(|t| t.kind.as_str()));
     for t in &targets {
-        println!("{:>10}  {:<8} {}", human(t.size), t.kind, t.path.display());
+        println!(
+            "{:>10}  {:<width$} {}",
+            human(t.size),
+            t.kind,
+            t.path.display()
+        );
     }
-    print_summary(&targets);
+    print_summary(&targets, width);
 
     if cli.dry_run {
         println!("\nDry run: nothing was deleted.");
@@ -258,7 +265,16 @@ fn disk_usage(m: &fs::Metadata, _seen: &mut HashSet<(u64, u64)>) -> u64 {
     m.len()
 }
 
-fn print_summary(targets: &[Target]) {
+/// Column width for kind names: at least 8, wider when a kind needs it.
+fn kind_width<'a>(kinds: impl Iterator<Item = &'a str>) -> usize {
+    kinds
+        .map(|kind| kind.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(8)
+}
+
+fn print_summary(targets: &[Target], width: usize) {
     let mut by_kind: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
     for t in targets {
         let e = by_kind.entry(t.kind.as_str()).or_default();
@@ -267,10 +283,15 @@ fn print_summary(targets: &[Target]) {
     }
     println!();
     for (kind, (count, size)) in &by_kind {
-        println!("{:>10}  {:<8} ({count} dirs)", human(*size), kind);
+        println!("{:>10}  {:<width$} ({count} dirs)", human(*size), kind);
     }
     let total: u64 = targets.iter().map(|t| t.size).sum();
-    println!("{:>10}  total    ({} dirs)", human(total), targets.len());
+    println!(
+        "{:>10}  {:<width$} ({} dirs)",
+        human(total),
+        "total",
+        targets.len()
+    );
 }
 
 fn confirm(count: usize) -> bool {
@@ -292,5 +313,148 @@ fn human(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{size:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ditch-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(path: PathBuf) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+
+    /// Scans `root` with the built-in rules that `keep` accepts, then removes
+    /// `root`. Paths come back relative to `root`, sorted.
+    fn scan_with(
+        root: &Path,
+        keep: impl Fn(&Rule) -> bool,
+        exclude: &[&str],
+    ) -> Vec<(String, String)> {
+        let rules = rules::builtin_rules();
+        let refs: Vec<&Rule> = rules.iter().filter(|r| keep(r)).collect();
+        let exclude: Vec<String> = exclude.iter().map(|e| e.to_string()).collect();
+        let mut out = Vec::new();
+        scan(root, &refs, &exclude, &mut out);
+        fs::remove_dir_all(root).unwrap();
+        let mut found: Vec<_> = out
+            .into_iter()
+            .map(|(path, kind)| {
+                // Join components with `/` so the expected paths hold on Windows too.
+                let relative = path.strip_prefix(root).unwrap();
+                let parts: Vec<_> = relative
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect();
+                (parts.join("/"), kind)
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn found(root: &Path) -> Vec<(String, String)> {
+        scan_with(root, |_| true, &[])
+    }
+
+    fn hit(path: &str, kind: &str) -> (String, String) {
+        (path.to_string(), kind.to_string())
+    }
+
+    #[test]
+    fn needs_the_marker_in_the_parent() {
+        let root = scratch("marker");
+        write(root.join("web/package.json"));
+        write(root.join("web/node_modules/x/index.js"));
+        write(root.join("loose/node_modules/x/index.js"));
+        assert_eq!(found(&root), [hit("web/node_modules", "node")]);
+    }
+
+    #[test]
+    fn rust_target_needs_a_sentinel() {
+        let root = scratch("sentinel");
+        write(root.join("built/Cargo.toml"));
+        write(root.join("built/target/CACHEDIR.TAG"));
+        write(root.join("hand-made/Cargo.toml"));
+        write(root.join("hand-made/target/notes.txt"));
+        assert_eq!(found(&root), [hit("built/target", "rust")]);
+    }
+
+    #[test]
+    fn pycache_matches_without_a_marker() {
+        let root = scratch("pycache");
+        write(root.join("scripts/__pycache__/a.pyc"));
+        assert_eq!(found(&root), [hit("scripts/__pycache__", "python")]);
+    }
+
+    #[test]
+    fn suffix_marker_matches_a_project_file() {
+        let root = scratch("suffix");
+        write(root.join("app/App.csproj"));
+        write(root.join("app/bin/App.dll"));
+        write(root.join("app/obj/project.assets.json"));
+        assert_eq!(
+            found(&root),
+            [hit("app/bin", "dotnet"), hit("app/obj", "dotnet")]
+        );
+    }
+
+    #[test]
+    fn does_not_descend_into_a_match() {
+        let root = scratch("nested");
+        write(root.join("Cargo.toml"));
+        write(root.join("target/CACHEDIR.TAG"));
+        write(root.join("target/pkg/package.json"));
+        write(root.join("target/pkg/node_modules/x"));
+        assert_eq!(found(&root), [hit("target", "rust")]);
+    }
+
+    #[test]
+    fn skipped_node_modules_is_not_walked() {
+        let root = scratch("skip-node");
+        write(root.join("package.json"));
+        write(root.join("node_modules/dep/__pycache__/a.pyc"));
+        assert!(scan_with(&root, |r| r.kind != "node", &[]).is_empty());
+    }
+
+    #[test]
+    fn never_enters_git_or_excluded_dirs() {
+        let root = scratch("excluded");
+        write(root.join(".git/hooks/__pycache__/a.pyc"));
+        write(root.join("vendor/lib/__pycache__/a.pyc"));
+        write(root.join("src/__pycache__/a.pyc"));
+        assert_eq!(
+            scan_with(&root, |_| true, &["vendor"]),
+            [hit("src/__pycache__", "python")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_follow_symlinks() {
+        let root = scratch("symlink");
+        let elsewhere = scratch("symlink-target");
+        write(elsewhere.join("__pycache__/a.pyc"));
+        std::os::unix::fs::symlink(&elsewhere, root.join("linked")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("__pycache__"), root.join("__pycache__"))
+            .unwrap();
+        assert!(found(&root).is_empty());
+        assert!(elsewhere.join("__pycache__/a.pyc").exists());
+        fs::remove_dir_all(&elsewhere).unwrap();
+    }
+
+    #[test]
+    fn kind_column_fits_the_longest_kind() {
+        assert_eq!(kind_width(["rust", "node"].into_iter()), 8);
+        assert_eq!(kind_width(["rust", "documentation"].into_iter()), 13);
+        assert_eq!(kind_width(["documentée"].into_iter()), 10);
     }
 }
