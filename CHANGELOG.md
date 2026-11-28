@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `--min-age-days <N>` leaves projects alone that changed in the last `N` days, so only build output of projects you are not working on is removed.
+
 ## 0.2.0 — 2026-11-23
 
 ### Added
