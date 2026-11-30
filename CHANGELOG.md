@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+
+### Added
+
+- `--min-age-days <N>` leaves projects alone that changed in the last `N` days, so only build output of projects you are not working on is removed.
+
 ### Fixed
 
 - The kind column in the report and in `--list-kinds` widens to fit a kind name longer than 8 characters, so custom kinds no longer push the paths out of line.
+
 
 ## 0.2.0 — 2026-11-23
 
