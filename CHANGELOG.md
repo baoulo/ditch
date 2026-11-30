@@ -5,6 +5,8 @@
 
 ### Added
 
+- Built-in rules for PHP, Go, Erlang, Gleam, OCaml, ReScript, PureScript, Scala, Clojure, Ruby, Crystal, Nim, and D.
+- Node also removes `dist`, `.output`, and `.angular`. Python also removes `.venv` and `htmlcov`. .NET also removes `.vs` and `TestResults`.
 - `--min-age-days <N>` leaves projects alone that changed in the last `N` days, so only build output of projects you are not working on is removed.
 
 ### Fixed

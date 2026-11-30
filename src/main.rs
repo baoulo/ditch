@@ -537,6 +537,139 @@ mod tests {
     }
 
     #[test]
+    fn added_ecosystems_match_their_project_files() {
+        let root = scratch("ecosystems");
+        write(root.join("php/composer.json"));
+        write(root.join("php/vendor/pkg/x.php"));
+        write(root.join("go/go.mod"));
+        write(root.join("go/vendor/mod/x.go"));
+        write(root.join("ocaml/dune-project"));
+        write(root.join("ocaml/_build/default"));
+        write(root.join("res/bsconfig.json"));
+        write(root.join("res/_build/x"));
+        write(root.join("res2/rescript.json"));
+        write(root.join("res2/_build/x"));
+        write(root.join("purs/spago.yaml"));
+        write(root.join("purs/output/A"));
+        write(root.join("clj/deps.edn"));
+        write(root.join("clj/.cpcache/x"));
+        write(root.join("clj/target/x"));
+        write(root.join("rb/Gemfile"));
+        write(root.join("rb/vendor/bundle/x"));
+        write(root.join("cr/shard.yml"));
+        write(root.join("cr/lib/dep"));
+        write(root.join("nim/app.nimble"));
+        write(root.join("nim/nimcache/x"));
+        write(root.join("dub/dub.json"));
+        write(root.join("dub/.dub/x"));
+        assert_eq!(
+            found(&root),
+            [
+                hit("clj/.cpcache", "clojure"),
+                hit("clj/target", "clojure"),
+                hit("cr/lib", "crystal"),
+                hit("dub/.dub", "d"),
+                hit("go/vendor", "go"),
+                hit("nim/nimcache", "nim"),
+                hit("ocaml/_build", "ocaml"),
+                hit("php/vendor", "php"),
+                hit("purs/output", "purescript"),
+                hit("rb/vendor", "ruby"),
+                hit("res/_build", "rescript"),
+                hit("res2/_build", "rescript"),
+            ]
+        );
+    }
+
+    #[test]
+    fn shared_directory_names_follow_the_first_matching_rule() {
+        let root = scratch("shared");
+        write(root.join("java/build.gradle"));
+        write(root.join("java/build/libs/app.jar"));
+        write(root.join("gl/gleam.toml"));
+        write(root.join("gl/build/dev/app"));
+        write(root.join("ex/mix.exs"));
+        write(root.join("ex/_build/dev"));
+        write(root.join("erl/rebar.config"));
+        write(root.join("erl/_build/default"));
+        write(root.join("both/composer.json"));
+        write(root.join("both/go.mod"));
+        write(root.join("both/Gemfile"));
+        write(root.join("both/vendor/x"));
+        assert_eq!(
+            found(&root),
+            [
+                hit("both/vendor", "php"),
+                hit("erl/_build", "erlang"),
+                hit("ex/_build", "elixir"),
+                hit("gl/build", "gleam"),
+                hit("java/build", "gradle"),
+            ]
+        );
+    }
+
+    #[test]
+    fn sbt_target_needs_build_sbt_in_its_parent() {
+        let root = scratch("sbt");
+        write(root.join("build.sbt"));
+        write(root.join("target/scala-2.13"));
+        write(root.join("sub/target/scala-2.13"));
+        assert_eq!(found(&root), [hit("target", "scala")]);
+    }
+
+    #[test]
+    fn node_removes_dist_and_leaves_build_and_out() {
+        let root = scratch("node-ext");
+        write(root.join("package.json"));
+        write(root.join("dist/app.js"));
+        write(root.join(".output/server/index.mjs"));
+        write(root.join(".angular/cache/x"));
+        write(root.join("build/app.js"));
+        write(root.join("out/app.js"));
+        assert_eq!(
+            found(&root),
+            [
+                hit(".angular", "node"),
+                hit(".output", "node"),
+                hit("dist", "node"),
+            ]
+        );
+    }
+
+    #[test]
+    fn python_removes_dot_venv_and_htmlcov() {
+        let root = scratch("py-ext");
+        write(root.join("pyproject.toml"));
+        write(root.join(".venv/pyvenv.cfg"));
+        write(root.join("htmlcov/index.html"));
+        write(root.join("venv/pyvenv.cfg"));
+        write(root.join("env/pyvenv.cfg"));
+        assert_eq!(
+            found(&root),
+            [hit(".venv", "python"), hit("htmlcov", "python")]
+        );
+    }
+
+    #[test]
+    fn dotnet_removes_vs_and_test_results() {
+        let root = scratch("dotnet-ext");
+        write(root.join("App.csproj"));
+        write(root.join(".vs/App/v17"));
+        write(root.join("TestResults/a.trx"));
+        assert_eq!(
+            found(&root),
+            [hit(".vs", "dotnet"), hit("TestResults", "dotnet")]
+        );
+    }
+
+    #[test]
+    fn vendor_without_a_project_file_is_still_walked() {
+        let root = scratch("loose-vendor");
+        write(root.join("vendor/pkg/__pycache__/a.pyc"));
+        assert_eq!(found(&root), [hit("vendor/pkg/__pycache__", "python")]);
+    }
+
+    #[test]
     fn kind_column_fits_the_longest_kind() {
         assert_eq!(kind_width(["rust", "node"].into_iter()), 8);
         assert_eq!(kind_width(["rust", "documentation"].into_iter()), 13);
