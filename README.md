@@ -271,15 +271,18 @@ Matches are sized in parallel, then printed largest first, with a per-kind summa
 
 `--min-size-mb` is applied before the prompt. Directories under the threshold are not listed and not deleted.
 
-`--min-age-days` looks at the project, not at the matched directory. The project is the directory with the marker in it, and its age is the time since the newest file anywhere inside it changed. Build output counts, so a build or a test run keeps a project current. `.git` does not count, because editors fetch in the background, and directories named in `--exclude` do not count either. All matches in one project stay or go together. When part of the project cannot be read, or a file time lies in the future, the project is left alone.
+`--min-age-days` looks at the project, not at the matched directory. The project starts at the directory with the marker in it, and widens upward to every enclosing directory with a marker, up to the repository root holding `.git`. So a workspace member is judged with its workspace, and a `__pycache__`, which has no marker of its own, is judged with the project it sits in. The project stops at the first repository root and never goes above the scan root, so separate repositories under one directory are judged apart.
 
-Age means changed, not used. A project you only run, without editing or rebuilding it, looks idle. Its `node_modules` is removed, and the next start needs an `npm install`. `ditch` says how many directories it left alone:
+A project's age is the time since anything inside it last changed. That counts files and directories, so deleting or renaming a file counts. Each entry counts as changed at the latest of its modification, creation and (on Unix) status-change times, because `cp -a`, unpacked archives and installed packages keep old modification times. Symlinks are followed, so a linked source directory counts. Build output counts, so a build or a test run keeps a project current. `.git` does not count, because editors fetch in the background, and directories named in `--exclude` do not count either. All matches in one project stay or go together. When part of the project cannot be read, or a time lies in the future, the project is left alone.
+
+Age means changed, not used. A project you only run, without editing or rebuilding it, looks idle. Its `node_modules` is removed, and the next start needs an `npm install`. `ditch` says which directories it left alone, after `--min-size-mb` has been applied:
 
 ```text
-Leaving 12 directories alone: their projects changed in the last 30 days, or could not be fully read.
+Leaving 12 directories alone: their projects changed in the last 30 days.
+Leaving 1 directory in ./api alone: could not tell when it last changed (IO error for operation on ./api/db: Permission denied (os error 13)).
 ```
 
-The check reads every file in each matching project, so a scan with `--min-age-days` takes longer than one without.
+The check reads every file in each project once, nested projects included, so a scan with `--min-age-days` takes longer than one without. A symlink to something large, such as a data directory, is walked in full. To skip it, name it in `--exclude`. The scan and the age check then both pass it over, and changes inside it no longer count toward the project's age.
 
 ## Exit status
 
