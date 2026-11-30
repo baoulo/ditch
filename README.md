@@ -42,11 +42,11 @@ scoop install ditch
 
 ```sh
 asdf plugin add ditch https://github.com/baoulo/asdf-ditch.git
-asdf install ditch 0.2.0
+asdf install ditch 0.3.0
 ```
 
 ```sh
-mise use -g github:baoulo/ditch@0.2.0
+mise use -g github:baoulo/ditch@0.3.0
 ```
 
 ## Quick start
