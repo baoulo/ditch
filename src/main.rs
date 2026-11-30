@@ -10,6 +10,7 @@ use std::time::SystemTime;
 
 use clap::Parser;
 use rayon::prelude::*;
+use unicode_width::UnicodeWidthStr;
 use walkdir::WalkDir;
 
 use rules::Rule;
@@ -86,9 +87,9 @@ fn main() -> ExitCode {
                 rule.markers.join(", ")
             };
             println!(
-                "{:<width$} {:<45} -> {}",
-                rule.kind,
-                markers,
+                "{} {} -> {}",
+                pad(&rule.kind, width),
+                pad(&markers, 45),
                 rule.dirs.join(", ")
             );
         }
@@ -102,7 +103,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    let rules: Vec<&Rule> = rules
+    let active: Vec<&Rule> = rules
         .iter()
         .filter(|r| cli.only.is_empty() || cli.only.iter().any(|k| k == &r.kind))
         .filter(|r| !cli.skip.iter().any(|k| k == &r.kind))
@@ -121,28 +122,11 @@ fn main() -> ExitCode {
             eprintln!("warning: {} is not a directory, skipping", root.display());
             continue;
         }
-        scan(root, &rules, &cli.exclude, &mut found);
+        scan(root, &active, &cli.exclude, &mut found);
     }
 
-    if cli.min_age_days > 0 {
-        let (idle, left_out) =
-            age::only_idle(found, cli.min_age_days, &cli.exclude, SystemTime::now());
-        if left_out > 0 {
-            let (dirs, projects) = match left_out {
-                1 => ("directory", "its project"),
-                _ => ("directories", "their projects"),
-            };
-            let days = match cli.min_age_days {
-                1 => "1 day".to_string(),
-                n => format!("{n} days"),
-            };
-            eprintln!(
-                "Leaving {left_out} {dirs} alone: {projects} changed in the last {days}, or could not be fully read."
-            );
-        }
-        found = idle;
-    }
-
+    // Sizes come first, so the age check only reports on directories that
+    // --min-size-mb would keep.
     let min_size = (cli.min_size_mb * 1024.0 * 1024.0) as u64;
     let mut targets: Vec<Target> = found
         .into_par_iter()
@@ -153,6 +137,18 @@ fn main() -> ExitCode {
         })
         .filter(|t| t.size >= min_size)
         .collect();
+
+    if cli.min_age_days > 0 && !targets.is_empty() {
+        let check = age::Check {
+            days: cli.min_age_days,
+            roots: &roots,
+            rules: &rules,
+            exclude: &cli.exclude,
+        };
+        let filtered = age::only_idle(targets, |t| &t.path, &check, SystemTime::now());
+        report_left_out(&filtered, cli.min_age_days);
+        targets = filtered.kept;
+    }
     targets.sort_by_key(|t| std::cmp::Reverse(t.size));
 
     if targets.is_empty() {
@@ -163,9 +159,9 @@ fn main() -> ExitCode {
     let width = kind_width(targets.iter().map(|t| t.kind.as_str()));
     for t in &targets {
         println!(
-            "{:>10}  {:<width$} {}",
+            "{:>10}  {} {}",
             human(t.size),
-            t.kind,
+            pad(&t.kind, width),
             t.path.display()
         );
     }
@@ -181,10 +177,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let results: Vec<(&Target, io::Result<()>)> = targets
-        .par_iter()
-        .map(|t| (t, fs::remove_dir_all(&t.path)))
-        .collect();
+    let results = delete(&targets);
 
     let mut freed = 0;
     let mut failures = 0;
@@ -206,6 +199,45 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// Deletes every target. A symlink inside a target is removed, not followed,
+/// so whatever it points to survives.
+fn delete(targets: &[Target]) -> Vec<(&Target, io::Result<()>)> {
+    targets
+        .par_iter()
+        .map(|t| (t, fs::remove_dir_all(&t.path)))
+        .collect()
+}
+
+/// Says which directories the age check left out and why.
+fn report_left_out<T>(filtered: &age::Filtered<T>, min_age_days: u64) {
+    let dirs = |n: usize| if n == 1 { "directory" } else { "directories" };
+    if filtered.recent > 0 {
+        let projects = if filtered.recent == 1 {
+            "its project"
+        } else {
+            "their projects"
+        };
+        let days = match min_age_days {
+            1 => "1 day".to_string(),
+            n => format!("{n} days"),
+        };
+        eprintln!(
+            "Leaving {} {} alone: {projects} changed in the last {days}.",
+            filtered.recent,
+            dirs(filtered.recent)
+        );
+    }
+    for (project, doubt) in &filtered.doubts {
+        eprintln!(
+            "Leaving {} {} in {} alone: could not tell when it last changed ({}).",
+            doubt.matches,
+            dirs(doubt.matches),
+            project.display(),
+            doubt.reason
+        );
+    }
 }
 
 fn user_rules(config: Option<&Path>) -> Result<Vec<Rule>, String> {
@@ -290,13 +322,17 @@ fn disk_usage(m: &fs::Metadata, _seen: &mut HashSet<(u64, u64)>) -> u64 {
     m.len()
 }
 
-/// Column width for kind names: at least 8, wider when a kind needs it.
+/// Column width for kind names, in terminal columns: at least 8, wider when a
+/// kind needs it.
 fn kind_width<'a>(kinds: impl Iterator<Item = &'a str>) -> usize {
-    kinds
-        .map(|kind| kind.chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(8)
+    kinds.map(UnicodeWidthStr::width).max().unwrap_or(0).max(8)
+}
+
+/// `text` padded with spaces to `width` terminal columns. Rust's `{:<width$}`
+/// counts chars, which misaligns wide (CJK) and combining characters.
+fn pad(text: &str, width: usize) -> String {
+    let fill = width.saturating_sub(text.width());
+    format!("{text}{}", " ".repeat(fill))
 }
 
 fn print_summary(targets: &[Target], width: usize) {
@@ -308,13 +344,13 @@ fn print_summary(targets: &[Target], width: usize) {
     }
     println!();
     for (kind, (count, size)) in &by_kind {
-        println!("{:>10}  {:<width$} ({count} dirs)", human(*size), kind);
+        println!("{:>10}  {} ({count} dirs)", human(*size), pad(kind, width));
     }
     let total: u64 = targets.iter().map(|t| t.size).sum();
     println!(
-        "{:>10}  {:<width$} ({} dirs)",
+        "{:>10}  {} ({} dirs)",
         human(total),
-        "total",
+        pad("total", width),
         targets.len()
     );
 }
@@ -471,15 +507,53 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, root.join("linked")).unwrap();
         std::os::unix::fs::symlink(elsewhere.join("__pycache__"), root.join("__pycache__"))
             .unwrap();
-        assert!(found(&root).is_empty());
-        assert!(elsewhere.join("__pycache__/a.pyc").exists());
+        // Clean up before asserting, so a failure leaves nothing behind.
+        let hits = found(&root);
         fs::remove_dir_all(&elsewhere).unwrap();
+        assert!(hits.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deleting_a_target_keeps_what_its_symlinks_point_to() {
+        let root = scratch("delete-symlink");
+        let elsewhere = scratch("delete-symlink-target");
+        write(elsewhere.join("keep.txt"));
+        write(root.join("__pycache__/a.pyc"));
+        std::os::unix::fs::symlink(&elsewhere, root.join("__pycache__/linked-dir")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("keep.txt"), root.join("__pycache__/linked"))
+            .unwrap();
+        let targets = [Target {
+            path: root.join("__pycache__"),
+            kind: "python".to_string(),
+            size: 0,
+        }];
+        let ok = delete(&targets).iter().all(|(_, res)| res.is_ok());
+        let target_gone = !root.join("__pycache__").exists();
+        let kept = elsewhere.join("keep.txt").exists();
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&elsewhere).unwrap();
+        assert!(ok && target_gone && kept);
     }
 
     #[test]
     fn kind_column_fits_the_longest_kind() {
         assert_eq!(kind_width(["rust", "node"].into_iter()), 8);
         assert_eq!(kind_width(["rust", "documentation"].into_iter()), 13);
-        assert_eq!(kind_width(["documentée"].into_iter()), 10);
+        // Escapes keep these independent of how the source file is encoded.
+        assert_eq!(kind_width(["document\u{e9}e"].into_iter()), 10);
+        assert_eq!(kind_width(["documente\u{301}e"].into_iter()), 10);
+        assert_eq!(
+            kind_width(["\u{6587}\u{6863}\u{6587}\u{6863}\u{6587}"].into_iter()),
+            10
+        );
+    }
+
+    #[test]
+    fn padding_counts_terminal_columns() {
+        assert_eq!(pad("rust", 8), "rust    ");
+        assert_eq!(pad("\u{6587}\u{6863}", 8), "\u{6587}\u{6863}    ");
+        assert_eq!(pad("e\u{301}", 3), "e\u{301}  ");
+        assert_eq!(pad("documentation", 8), "documentation");
     }
 }
