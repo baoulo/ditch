@@ -188,6 +188,17 @@ A directory is a match when its name is in the right-hand column and its parent 
 | crystal | `shard.yml` | `lib` |
 | nim | `*.nimble` | `nimcache` |
 | d | `dub.json`, `dub.sdl` | `.dub` |
+| hugo | `hugo.toml`, `hugo.yaml`, `hugo.json` | `public` |
+| mdbook | `book.toml` | `book` |
+| sphinx | `conf.py` | `_build` |
+| jekyll | `_config.yml` | `_site` |
+| terraform | `*.tf` | `.terraform` |
+| cocoapods | `Podfile` | `Pods` |
+| carthage | `Cartfile` | `Carthage` |
+| meson | `meson.build` | `build` |
+| godot | `project.godot` | `.godot` |
+| unity | `ProjectSettings` | `Library`, `Temp` |
+| unreal | `*.uproject` | `Binaries`, `Intermediate`, `DerivedDataCache` |
 
 A marker of `*` matches by suffix, so `*.csproj` matches `App.csproj`.
 
@@ -197,9 +208,11 @@ A Scala `target/` is removed when `build.sbt` is in that same parent. A submodul
 
 Node `build/` and `out/` stay, and so do Python `venv/` and `env/`. Those names are shared with other tools and with hand-made folders. `vendor/` next to `composer.json`, `go.mod`, or a `Gemfile` is removed in full, including `vendor/bundle`.
 
-`ditch` does not remove global caches (`~/.cargo`, the npm cache, `~/Library/Caches`, and the rest). It does not remove in-source build directories from CMake or Make unless they use one of the names in the table. A generic `build/` is removed for Gleam, Gradle, and Dart, and only when the matching project file is in the parent.
+`ditch` does not remove global caches (`~/.cargo`, the npm cache, `~/Library/Caches`, and the rest). It does not remove in-source build directories from CMake or Make unless they use one of the names in the table. A generic `build/` is removed for Gleam, Gradle, and Dart when the matching project file is in the parent. Meson `build/` also needs `meson-info` or `meson-private` inside it.
 
-Most of these directories come back from a normal build. `node_modules`, `vendor`, and Crystal `lib` come back from a dependency install.
+Hugo, mdBook, Sphinx, and Jekyll match their default output directory. A site that publishes somewhere else stays. Unity removes `Library` and `Temp`. `Assets` and player `Build` folders stay. Unreal removes `Binaries`, `Intermediate`, and `DerivedDataCache`. `Saved` and `Content` stay.
+
+Most of these directories come back from a normal build. `node_modules`, `vendor`, Crystal `lib`, `Pods`, and `Carthage` come back from a dependency install.
 
 ## Custom rules
 

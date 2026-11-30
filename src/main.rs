@@ -663,6 +663,84 @@ mod tests {
     }
 
     #[test]
+    fn docs_and_infra_match_their_project_files() {
+        let root = scratch("docs-infra");
+        write(root.join("hugo/hugo.toml"));
+        write(root.join("hugo/public/index.html"));
+        write(root.join("hugo-yaml/hugo.yaml"));
+        write(root.join("hugo-yaml/public/index.html"));
+        write(root.join("book/book.toml"));
+        write(root.join("book/book/index.html"));
+        write(root.join("sphinx/conf.py"));
+        write(root.join("sphinx/_build/html/index.html"));
+        write(root.join("jekyll/_config.yml"));
+        write(root.join("jekyll/_site/index.html"));
+        write(root.join("tf/main.tf"));
+        write(root.join("tf/.terraform/providers/x"));
+        write(root.join("pods/Podfile"));
+        write(root.join("pods/Pods/A"));
+        write(root.join("carthage/Cartfile"));
+        write(root.join("carthage/Carthage/Build/A"));
+        assert_eq!(
+            found(&root),
+            [
+                hit("book/book", "mdbook"),
+                hit("carthage/Carthage", "carthage"),
+                hit("hugo-yaml/public", "hugo"),
+                hit("hugo/public", "hugo"),
+                hit("jekyll/_site", "jekyll"),
+                hit("pods/Pods", "cocoapods"),
+                hit("sphinx/_build", "sphinx"),
+                hit("tf/.terraform", "terraform"),
+            ]
+        );
+    }
+
+    #[test]
+    fn meson_build_needs_a_sentinel() {
+        let root = scratch("meson");
+        write(root.join("ok/meson.build"));
+        write(root.join("ok/build/meson-info/intro-buildoptions.json"));
+        write(root.join("priv/meson.build"));
+        write(root.join("priv/build/meson-private/build.dat"));
+        write(root.join("bare/meson.build"));
+        write(root.join("bare/build/compile_commands.json"));
+        assert_eq!(
+            found(&root),
+            [hit("ok/build", "meson"), hit("priv/build", "meson")]
+        );
+    }
+
+    #[test]
+    fn game_projects_leave_source_and_player_output() {
+        let root = scratch("games");
+        write(root.join("godot/project.godot"));
+        write(root.join("godot/.godot/imported/x"));
+        write(root.join("unity/ProjectSettings/ProjectSettings.asset"));
+        write(root.join("unity/Library/ArtifactDB"));
+        write(root.join("unity/Temp/x"));
+        write(root.join("unity/Assets/scene.unity"));
+        write(root.join("unity/Build/player"));
+        write(root.join("unreal/Game.uproject"));
+        write(root.join("unreal/Binaries/Win64/x"));
+        write(root.join("unreal/Intermediate/Build/x"));
+        write(root.join("unreal/DerivedDataCache/x"));
+        write(root.join("unreal/Saved/Logs/x"));
+        write(root.join("unreal/Content/Map.umap"));
+        assert_eq!(
+            found(&root),
+            [
+                hit("godot/.godot", "godot"),
+                hit("unity/Library", "unity"),
+                hit("unity/Temp", "unity"),
+                hit("unreal/Binaries", "unreal"),
+                hit("unreal/DerivedDataCache", "unreal"),
+                hit("unreal/Intermediate", "unreal"),
+            ]
+        );
+    }
+
+    #[test]
     fn vendor_without_a_project_file_is_still_walked() {
         let root = scratch("loose-vendor");
         write(root.join("vendor/pkg/__pycache__/a.pyc"));
