@@ -3,8 +3,8 @@
 # the Scoop manifest from the release's SHA256SUMS. The release workflow runs
 # this and pushes the results to baoulo/homebrew-tap and baoulo/scoop-bucket.
 #
-#   scripts/update-packaging.sh 0.2.0
-#   SUMS_FILE=SHA256SUMS scripts/update-packaging.sh 0.2.0
+#   scripts/update-packaging.sh 0.3.0
+#   SUMS_FILE=SHA256SUMS scripts/update-packaging.sh 0.3.0
 set -euo pipefail
 
 VERSION="${1:?usage: $0 <version>}"
