@@ -42,11 +42,11 @@ scoop install ditch
 
 ```sh
 asdf plugin add ditch https://github.com/baoulo/asdf-ditch.git
-asdf install ditch 0.2.0
+asdf install ditch 0.3.0
 ```
 
 ```sh
-mise use -g github:baoulo/ditch@0.2.0
+mise use -g github:baoulo/ditch@0.3.0
 ```
 
 ## Quick start
@@ -162,12 +162,12 @@ A directory is a match when its name is in the right-hand column and its parent 
 | --- | --- | --- |
 | rust | `Cargo.toml` | `target` |
 | elixir | `mix.exs` | `_build`, `cover`, `.elixir_ls` |
-| node | `package.json` | `node_modules`, `.next`, `.nuxt`, `.svelte-kit`, `.parcel-cache`, `.turbo` |
+| node | `package.json` | `node_modules`, `.next`, `.nuxt`, `.svelte-kit`, `.parcel-cache`, `.turbo`, `dist`, `.output`, `.angular` |
 | python | none | `__pycache__` |
-| python | `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt` | `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox` |
+| python | `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt` | `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.venv`, `htmlcov` |
 | maven | `pom.xml` | `target` |
 | gradle | `build.gradle`, `build.gradle.kts`, `settings.gradle`, `settings.gradle.kts` | `build`, `.gradle` |
-| dotnet | `*.csproj`, `*.fsproj`, `*.vbproj` | `bin`, `obj` |
+| dotnet | `*.csproj`, `*.fsproj`, `*.vbproj` | `bin`, `obj`, `.vs`, `TestResults` |
 | haskell | `stack.yaml` | `.stack-work` |
 | haskell | `*.cabal`, `cabal.project` | `dist-newstyle` |
 | zig | `build.zig` | `zig-cache`, `.zig-cache`, `zig-out` |
@@ -175,14 +175,44 @@ A directory is a match when its name is in the right-hand column and its parent 
 | dart | `pubspec.yaml` | `.dart_tool`, `build` |
 | elm | `elm.json` | `elm-stuff` |
 | cmake | `CMakeLists.txt` | `cmake-build-debug`, `cmake-build-release` |
+| php | `composer.json` | `vendor` |
+| go | `go.mod` | `vendor` |
+| erlang | `rebar.config` | `_build` |
+| gleam | `gleam.toml` | `build` |
+| ocaml | `dune-project` | `_build` |
+| rescript | `rescript.json`, `bsconfig.json` | `_build` |
+| purescript | `spago.yaml`, `spago.dhall` | `output` |
+| scala | `build.sbt` | `target` |
+| clojure | `deps.edn`, `project.clj` | `.cpcache`, `target` |
+| ruby | `Gemfile` | `vendor` |
+| crystal | `shard.yml` | `lib` |
+| nim | `*.nimble` | `nimcache` |
+| d | `dub.json`, `dub.sdl` | `.dub` |
+| hugo | `hugo.toml`, `hugo.yaml`, `hugo.json` | `public` |
+| mdbook | `book.toml` | `book` |
+| sphinx | `conf.py` | `_build` |
+| jekyll | `_config.yml` | `_site` |
+| terraform | `*.tf` | `.terraform` |
+| cocoapods | `Podfile` | `Pods` |
+| carthage | `Cartfile` | `Carthage` |
+| meson | `meson.build` | `build` |
+| godot | `project.godot` | `.godot` |
+| unity | `ProjectSettings` | `Library`, `Temp` |
+| unreal | `*.uproject` | `Binaries`, `Intermediate`, `DerivedDataCache` |
 
 A marker of `*` matches by suffix, so `*.csproj` matches `App.csproj`.
 
 Rust `target/` has one extra check. It is removed only when it contains `CACHEDIR.TAG`, `.rustc_info.json`, `debug`, or `release`. A hand-made directory named `target` next to a `Cargo.toml` is left alone.
 
-`ditch` does not remove global caches (`~/.cargo`, the npm cache, `~/Library/Caches`, and the rest). It does not remove in-source build directories from CMake or Make unless they use one of the names in the table. A generic `build/` is removed only for Gradle and Dart, and only when the matching project file is in the parent.
+A Scala `target/` is removed when `build.sbt` is in that same parent. A submodule `target/` whose parent has no `build.sbt` stays. When a parent matches more than one rule, the first rule in the table wins, so `target/` next to both `Cargo.toml` and `build.sbt` is Rust when the Rust check passes.
 
-Most of these directories come back from a normal build. `node_modules` does not: reinstall dependencies after deleting it.
+Node `build/` and `out/` stay, and so do Python `venv/` and `env/`. Those names are shared with other tools and with hand-made folders. `vendor/` next to `composer.json`, `go.mod`, or a `Gemfile` is removed in full, including `vendor/bundle`.
+
+`ditch` does not remove global caches (`~/.cargo`, the npm cache, `~/Library/Caches`, and the rest). It does not remove in-source build directories from CMake or Make unless they use one of the names in the table. A generic `build/` is removed for Gleam, Gradle, and Dart when the matching project file is in the parent. Meson `build/` also needs `meson-info` or `meson-private` inside it.
+
+Hugo, mdBook, Sphinx, and Jekyll match their default output directory. A site that publishes somewhere else stays. Unity removes `Library` and `Temp`. `Assets` and player `Build` folders stay. Unreal removes `Binaries`, `Intermediate`, and `DerivedDataCache`. `Saved` and `Content` stay.
+
+Most of these directories come back from a normal build. `node_modules`, `vendor`, Crystal `lib`, `Pods`, and `Carthage` come back from a dependency install.
 
 ## Custom rules
 
