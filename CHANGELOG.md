@@ -9,7 +9,13 @@
 
 ### Fixed
 
-- The kind column in the report and in `--list-kinds` widens to fit a kind name longer than 8 characters, so custom kinds no longer push the paths out of line.
+- The kind column in the report and in `--list-kinds` widens to fit a kind name longer than 8 characters, so custom kinds no longer push the paths out of line. Width is measured in terminal columns, so wide (CJK) and combining characters line up too.
+- `--min-age-days` judges a `__pycache__`, or any match from a rule without markers, by the project it sits in, not by the subdirectory it is in.
+- `--min-age-days` judges a workspace member or sub-module together with the enclosing projects in the same repository.
+- `--min-age-days` counts directory changes, creation and status-change times, and follows symlinks, so a project copied with `cp -a`, freshly installed, or with a linked source directory is no longer taken for idle.
+- `--min-age-days` names each project it could not read, and no longer treats a file that vanished during the walk as a reason to skip the project.
+- `--min-age-days` walks nested projects once instead of once per project.
+- The "Leaving N directories alone" count leaves out directories that `--min-size-mb` drops anyway.
 
 
 ## 0.2.0 — 2026-11-23
