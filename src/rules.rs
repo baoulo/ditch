@@ -227,6 +227,72 @@ const BUILTINS: &[Builtin] = &[
         dirs: &[".dub"],
         sentinels: &[],
     },
+    Builtin {
+        kind: "hugo",
+        markers: &["hugo.toml", "hugo.yaml", "hugo.json"],
+        dirs: &["public"],
+        sentinels: &[],
+    },
+    Builtin {
+        kind: "mdbook",
+        markers: &["book.toml"],
+        dirs: &["book"],
+        sentinels: &[],
+    },
+    Builtin {
+        kind: "sphinx",
+        markers: &["conf.py"],
+        dirs: &["_build"],
+        sentinels: &[],
+    },
+    Builtin {
+        kind: "jekyll",
+        markers: &["_config.yml"],
+        dirs: &["_site"],
+        sentinels: &[],
+    },
+    Builtin {
+        kind: "terraform",
+        markers: &["*.tf"],
+        dirs: &[".terraform"],
+        sentinels: &[],
+    },
+    Builtin {
+        kind: "cocoapods",
+        markers: &["Podfile"],
+        dirs: &["Pods"],
+        sentinels: &[],
+    },
+    Builtin {
+        kind: "carthage",
+        markers: &["Cartfile"],
+        dirs: &["Carthage"],
+        sentinels: &[],
+    },
+    Builtin {
+        kind: "meson",
+        markers: &["meson.build"],
+        dirs: &["build"],
+        sentinels: &["meson-info", "meson-private"],
+    },
+    Builtin {
+        kind: "godot",
+        markers: &["project.godot"],
+        dirs: &[".godot"],
+        sentinels: &[],
+    },
+    Builtin {
+        kind: "unity",
+        markers: &["ProjectSettings"],
+        dirs: &["Library", "Temp"],
+        sentinels: &[],
+    },
+    Builtin {
+        kind: "unreal",
+        markers: &["*.uproject"],
+        dirs: &["Binaries", "Intermediate", "DerivedDataCache"],
+        sentinels: &[],
+    },
 ];
 
 #[derive(Deserialize)]

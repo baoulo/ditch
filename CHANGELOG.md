@@ -6,6 +6,8 @@
 ### Added
 
 - Built-in rules for PHP, Go, Erlang, Gleam, OCaml, ReScript, PureScript, Scala, Clojure, Ruby, Crystal, Nim, and D.
+- Built-in rules for Hugo, mdBook, Sphinx, Jekyll, Terraform, CocoaPods, Carthage, and Meson. Meson `build/` is removed only when it contains `meson-info` or `meson-private`.
+- Built-in rules for Godot, Unity, and Unreal. Unity leaves `Assets` and player `Build` folders. Unreal leaves `Saved` and `Content`.
 - Node also removes `dist`, `.output`, and `.angular`. Python also removes `.venv` and `htmlcov`. .NET also removes `.vs` and `TestResults`.
 - `--min-age-days <N>` leaves projects alone that changed in the last `N` days, so only build output of projects you are not working on is removed.
 
