@@ -94,6 +94,7 @@ With no paths, `ditch` scans the current directory. Each path must be a director
 | `-y`, `--yes` | Delete without asking. |
 | `--only <KINDS>` | Only these project kinds, comma-separated. |
 | `--skip <KINDS>` | Ignore these project kinds, comma-separated. |
+| `--include <KINDS>` | Also clean the [opt-in](#opt-in-kinds) rules of these kinds, comma-separated. |
 | `--exclude <NAMES>` | Directory names never to descend into, comma-separated. |
 | `--min-size-mb <N>` | Leave directories smaller than `N` megabytes alone. Default `0`. |
 | `--min-age-days <N>` | Leave projects alone that changed in the last `N` days. Default `0`, which checks nothing. |
@@ -102,7 +103,7 @@ With no paths, `ditch` scans the current directory. Each path must be a director
 | `-h`, `--help` | Print help. |
 | `-V`, `--version` | Print the version. |
 
-`--only` and `--skip` accept the kind names below. An unknown name is an error, and nothing is scanned. If you pass both, a kind has to be listed in `--only` and absent from `--skip`.
+`--only`, `--skip`, and `--include` accept the kind names below. An unknown name is an error, and nothing is scanned. If you pass both `--only` and `--skip`, a kind has to be listed in `--only` and absent from `--skip`. `--skip` also wins over `--include`.
 
 ## Examples
 
@@ -142,6 +143,12 @@ Delete without a prompt, for a script or a cron job:
 ditch -y --min-size-mb 50 --min-age-days 30 ~/src
 ```
 
+Also clean Composer's `vendor/` in a tree that only holds your own Laravel apps. Check the dry run before you drop `-n`:
+
+```sh
+ditch -n --include php ~/src/laravel-apps
+```
+
 List every kind the binary knows about, including rules loaded from `ditch.toml`:
 
 ```sh
@@ -156,13 +163,14 @@ ditch -n --only docs
 
 ## What gets removed
 
-A directory is a match when its name is in the right-hand column and its parent contains one of the markers.
+A directory is a match when its name is in the right-hand column and its parent contains one of the markers. Rows marked opt-in are off unless you name their kind in `--include`.
 
 | Kind | Marker in the parent | Directories removed |
 | --- | --- | --- |
 | rust | `Cargo.toml` | `target` |
 | elixir | `mix.exs` | `_build`, `cover`, `.elixir_ls` |
-| node | `package.json` | `node_modules`, `.next`, `.nuxt`, `.svelte-kit`, `.parcel-cache`, `.turbo`, `dist`, `.output`, `.angular` |
+| node | `package.json` | `node_modules`, `.next`, `.nuxt`, `.svelte-kit`, `.parcel-cache`, `.turbo`, `.output`, `.angular` |
+| node (opt-in) | `package.json` | `dist` |
 | python | none | `__pycache__` |
 | python | `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt` | `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.venv`, `htmlcov` |
 | maven | `pom.xml` | `target` |
@@ -175,8 +183,8 @@ A directory is a match when its name is in the right-hand column and its parent 
 | dart | `pubspec.yaml` | `.dart_tool`, `build` |
 | elm | `elm.json` | `elm-stuff` |
 | cmake | `CMakeLists.txt` | `cmake-build-debug`, `cmake-build-release` |
-| php | `composer.json` | `vendor` |
-| go | `go.mod` | `vendor` |
+| php (opt-in) | `composer.json` | `vendor` |
+| go (opt-in) | `go.mod` | `vendor` |
 | erlang | `rebar.config` | `_build` |
 | gleam | `gleam.toml` | `build` |
 | ocaml | `dune-project` | `_build` |
@@ -184,7 +192,7 @@ A directory is a match when its name is in the right-hand column and its parent 
 | purescript | `spago.yaml`, `spago.dhall` | `output` |
 | scala | `build.sbt` | `target` |
 | clojure | `deps.edn`, `project.clj` | `.cpcache`, `target` |
-| ruby | `Gemfile` | `vendor` |
+| ruby (opt-in) | `Gemfile` | `vendor` |
 | crystal | `shard.yml` | `lib` |
 | nim | `*.nimble` | `nimcache` |
 | d | `dub.json`, `dub.sdl` | `.dub` |
@@ -192,7 +200,7 @@ A directory is a match when its name is in the right-hand column and its parent 
 | mdbook | `book.toml` | `book` |
 | sphinx | `conf.py` | `_build` |
 | jekyll | `_config.yml` | `_site` |
-| terraform | `*.tf` | `.terraform` |
+| terraform (opt-in) | `*.tf` | `.terraform` |
 | cocoapods | `Podfile` | `Pods` |
 | carthage | `Cartfile` | `Carthage` |
 | meson | `meson.build` | `build` |
@@ -206,13 +214,29 @@ Rust `target/` has one extra check. It is removed only when it contains `CACHEDI
 
 A Scala `target/` is removed when `build.sbt` is in that same parent. A submodule `target/` whose parent has no `build.sbt` stays. When a parent matches more than one rule, the first rule in the table wins, so `target/` next to both `Cargo.toml` and `build.sbt` is Rust when the Rust check passes.
 
-Node `build/` and `out/` stay, and so do Python `venv/` and `env/`. Those names are shared with other tools and with hand-made folders. `vendor/` next to `composer.json`, `go.mod`, or a `Gemfile` is removed in full, including `vendor/bundle`.
+Node `build/` and `out/` stay, and so do Python `venv/` and `env/`. Those names are shared with other tools and with hand-made folders. With `--include`, `vendor/` next to `composer.json`, `go.mod`, or a `Gemfile` is removed in full, including `vendor/bundle`.
 
 `ditch` does not remove global caches (`~/.cargo`, the npm cache, `~/Library/Caches`, and the rest). It does not remove in-source build directories from CMake or Make unless they use one of the names in the table. A generic `build/` is removed for Gleam, Gradle, and Dart when the matching project file is in the parent. Meson `build/` also needs `meson-info` or `meson-private` inside it.
 
 Hugo, mdBook, Sphinx, and Jekyll match their default output directory. A site that publishes somewhere else stays. Unity removes `Library` and `Temp`. `Assets` and player `Build` folders stay. Unreal removes `Binaries`, `Intermediate`, and `DerivedDataCache`. `Saved` and `Content` stay.
 
-Most of these directories come back from a normal build. `node_modules`, `vendor`, Crystal `lib`, `Pods`, and `Carthage` come back from a dependency install.
+Most of these directories come back from a normal build. `node_modules`, Crystal `lib`, `Pods`, and `Carthage` come back from a dependency install.
+
+### Opt-in kinds
+
+These rules match directories that a build, install, or `init` often does not bring back, so they are off by default. Turn one on with `--include` only for a tree where you know the layout, and read the dry run first.
+
+| Kind | Directory | Why it is opt-in |
+| --- | --- | --- |
+| php | `vendor` | WordPress plugins and other packages ship their own `vendor/` next to a `composer.json`. `composer install` does not restore a package's own `vendor/` once it is gone, so the plugin breaks until it is reinstalled. Projects that test PHP tooling can commit `vendor/` fixtures. |
+| go | `vendor` | Projects that vendor their modules with `go mod vendor` usually commit `vendor/`. |
+| ruby | `vendor` | A Rails app can keep committed files in `vendor/`, not only installed gems. |
+| terraform | `.terraform` | It also records the selected workspace and the settings `init` was run with, and a local backend can keep state in it. After a fresh `init` you are back on the `default` workspace. |
+| node | `dist` | JavaScript GitHub Actions commit `dist/` so they run without a build step, some packages commit it too, and sites copy front-end libraries into their assets with `dist/` and `package.json`. |
+
+`--only php` on its own cleans nothing and says so. Pass `--include php` as well. Rules you write in `ditch.toml` are never opt-in.
+
+A `vendor/` next to `composer.json`, `go.mod`, or a `Gemfile` that is not removed is not scanned either, the same as `node_modules`. What is inside belongs to other packages.
 
 ## Custom rules
 

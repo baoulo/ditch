@@ -12,6 +12,11 @@ use serde::Deserialize;
 ///
 /// If `sentinels` is non-empty, the candidate directory must also contain at
 /// least one of those entries, as an extra guard against false positives.
+///
+/// An `opt_in` rule is off unless its kind is passed to `--include`. Built-in
+/// rules are opt-in when the directory they match is often not regenerable:
+/// committed, shipped inside another package, or holding settings. Rules from
+/// `ditch.toml` are never opt-in, because the user wrote them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
@@ -21,6 +26,8 @@ pub struct Rule {
     pub dirs: Vec<String>,
     #[serde(default)]
     pub sentinels: Vec<String>,
+    #[serde(skip)]
+    pub opt_in: bool,
 }
 
 struct Builtin {
@@ -28,6 +35,7 @@ struct Builtin {
     markers: &'static [&'static str],
     dirs: &'static [&'static str],
     sentinels: &'static [&'static str],
+    opt_in: bool,
 }
 
 const BUILTINS: &[Builtin] = &[
@@ -36,12 +44,14 @@ const BUILTINS: &[Builtin] = &[
         markers: &["Cargo.toml"],
         dirs: &["target"],
         sentinels: &["CACHEDIR.TAG", ".rustc_info.json", "debug", "release"],
+        opt_in: false,
     },
     Builtin {
         kind: "elixir",
         markers: &["mix.exs"],
         dirs: &["_build", "cover", ".elixir_ls"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "node",
@@ -53,17 +63,27 @@ const BUILTINS: &[Builtin] = &[
             ".svelte-kit",
             ".parcel-cache",
             ".turbo",
-            "dist",
             ".output",
             ".angular",
         ],
         sentinels: &[],
+        opt_in: false,
+    },
+    // JavaScript GitHub Actions commit `dist`, some packages do too, and sites
+    // copy front-end libraries with their `dist` and `package.json` into assets.
+    Builtin {
+        kind: "node",
+        markers: &["package.json"],
+        dirs: &["dist"],
+        sentinels: &[],
+        opt_in: true,
     },
     Builtin {
         kind: "python",
         markers: &[],
         dirs: &["__pycache__"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "python",
@@ -83,12 +103,14 @@ const BUILTINS: &[Builtin] = &[
             "htmlcov",
         ],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "maven",
         markers: &["pom.xml"],
         dirs: &["target"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "gradle",
@@ -100,198 +122,238 @@ const BUILTINS: &[Builtin] = &[
         ],
         dirs: &["build", ".gradle"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "dotnet",
         markers: &["*.csproj", "*.fsproj", "*.vbproj"],
         dirs: &["bin", "obj", ".vs", "TestResults"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "haskell",
         markers: &["stack.yaml"],
         dirs: &[".stack-work"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "haskell",
         markers: &["*.cabal", "cabal.project"],
         dirs: &["dist-newstyle"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "zig",
         markers: &["build.zig"],
         dirs: &["zig-cache", ".zig-cache", "zig-out"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "swift",
         markers: &["Package.swift"],
         dirs: &[".build"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "dart",
         markers: &["pubspec.yaml"],
         dirs: &[".dart_tool", "build"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "elm",
         markers: &["elm.json"],
         dirs: &["elm-stuff"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "cmake",
         markers: &["CMakeLists.txt"],
         dirs: &["cmake-build-debug", "cmake-build-release"],
         sentinels: &[],
+        opt_in: false,
     },
+    // WordPress plugins and other packages ship their own `vendor/` next to a
+    // `composer.json`, and `composer install` does not restore a package's own
+    // `vendor/`. Test fixtures can commit one.
     Builtin {
         kind: "php",
         markers: &["composer.json"],
         dirs: &["vendor"],
         sentinels: &[],
+        opt_in: true,
     },
+    // Projects that vendor with `go mod vendor` usually commit the result.
     Builtin {
         kind: "go",
         markers: &["go.mod"],
         dirs: &["vendor"],
         sentinels: &[],
+        opt_in: true,
     },
     Builtin {
         kind: "erlang",
         markers: &["rebar.config"],
         dirs: &["_build"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "gleam",
         markers: &["gleam.toml"],
         dirs: &["build"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "ocaml",
         markers: &["dune-project"],
         dirs: &["_build"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "rescript",
         markers: &["rescript.json", "bsconfig.json"],
         dirs: &["_build"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "purescript",
         markers: &["spago.yaml", "spago.dhall"],
         dirs: &["output"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "scala",
         markers: &["build.sbt"],
         dirs: &["target"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "clojure",
         markers: &["deps.edn", "project.clj"],
         dirs: &[".cpcache", "target"],
         sentinels: &[],
+        opt_in: false,
     },
+    // A Rails app can keep committed files in `vendor/`, not only installed gems.
     Builtin {
         kind: "ruby",
         markers: &["Gemfile"],
         dirs: &["vendor"],
         sentinels: &[],
+        opt_in: true,
     },
     Builtin {
         kind: "crystal",
         markers: &["shard.yml"],
         dirs: &["lib"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "nim",
         markers: &["*.nimble"],
         dirs: &["nimcache"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "d",
         markers: &["dub.json", "dub.sdl"],
         dirs: &[".dub"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "hugo",
         markers: &["hugo.toml", "hugo.yaml", "hugo.json"],
         dirs: &["public"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "mdbook",
         markers: &["book.toml"],
         dirs: &["book"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "sphinx",
         markers: &["conf.py"],
         dirs: &["_build"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "jekyll",
         markers: &["_config.yml"],
         dirs: &["_site"],
         sentinels: &[],
+        opt_in: false,
     },
+    // `.terraform` also holds the selected workspace and `init` settings, and a
+    // local backend can keep state in it. `init` does not bring those back.
     Builtin {
         kind: "terraform",
         markers: &["*.tf"],
         dirs: &[".terraform"],
         sentinels: &[],
+        opt_in: true,
     },
     Builtin {
         kind: "cocoapods",
         markers: &["Podfile"],
         dirs: &["Pods"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "carthage",
         markers: &["Cartfile"],
         dirs: &["Carthage"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "meson",
         markers: &["meson.build"],
         dirs: &["build"],
         sentinels: &["meson-info", "meson-private"],
+        opt_in: false,
     },
     Builtin {
         kind: "godot",
         markers: &["project.godot"],
         dirs: &[".godot"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "unity",
         markers: &["ProjectSettings"],
         dirs: &["Library", "Temp"],
         sentinels: &[],
+        opt_in: false,
     },
     Builtin {
         kind: "unreal",
         markers: &["*.uproject"],
         dirs: &["Binaries", "Intermediate", "DerivedDataCache"],
         sentinels: &[],
+        opt_in: false,
     },
 ];
 
@@ -372,6 +434,7 @@ impl From<&Builtin> for Rule {
             markers: owned(builtin.markers),
             dirs: owned(builtin.dirs),
             sentinels: owned(builtin.sentinels),
+            opt_in: builtin.opt_in,
         }
     }
 }
@@ -418,6 +481,7 @@ sentinels = [".gitignore"]
             markers: vec!["*.csproj".into()],
             dirs: vec!["bin".into()],
             sentinels: vec![],
+            opt_in: false,
         };
         let names = ["App.csproj".into(), "Program.cs".into()];
         assert!(rule.has_marker(&names));
@@ -431,6 +495,7 @@ sentinels = [".gitignore"]
             markers: vec![],
             dirs: vec!["__pycache__".into()],
             sentinels: vec![],
+            opt_in: false,
         };
         assert!(rule.has_marker(&[]));
         assert!(rule.has_marker(&["unrelated.txt".into()]));
