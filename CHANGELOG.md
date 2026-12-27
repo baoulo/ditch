@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- The `php`, `go`, `ruby`, and `terraform` rules, and `dist` for `node`, are opt-in: off unless their kind is named in `--include`. They matched directories that a dependency install or `init` does not bring back, such as a WordPress plugin's own `vendor/`, committed test fixtures, and the selected Terraform workspace (#25).
+
+### Added
+
+- `--include <KINDS>` turns on the opt-in rules of those kinds. `--skip` wins over it. `--only` with an opt-in kind that is not included cleans nothing and prints a note saying so.
+- `--list-kinds` marks opt-in rules.
+
 ## 0.3.0 — 2026-11-30
 
 ### Added

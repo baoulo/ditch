@@ -38,6 +38,12 @@ struct Cli {
     #[arg(long, value_delimiter = ',')]
     skip: Vec<String>,
 
+    /// Also clean the opt-in rules of these kinds (comma separated: php, go,
+    /// ruby, terraform, node for dist). They can delete files that do not come
+    /// back, so check a dry run first
+    #[arg(long, value_delimiter = ',')]
+    include: Vec<String>,
+
     /// Directory names to never descend into (comma separated)
     #[arg(long, value_delimiter = ',')]
     exclude: Vec<String>,
@@ -86,8 +92,13 @@ fn main() -> ExitCode {
             } else {
                 rule.markers.join(", ")
             };
+            let opt_in = if rule.opt_in {
+                format!("  (opt-in: --include {})", rule.kind)
+            } else {
+                String::new()
+            };
             println!(
-                "{} {} -> {}",
+                "{} {} -> {}{opt_in}",
                 pad(&rule.kind, width),
                 pad(&markers, 45),
                 rule.dirs.join(", ")
@@ -97,17 +108,16 @@ fn main() -> ExitCode {
     }
 
     let known = rules::kinds_of(&rules);
-    for k in cli.only.iter().chain(&cli.skip) {
+    for k in cli.only.iter().chain(&cli.skip).chain(&cli.include) {
         if !known.iter().any(|kind| kind == k) {
             eprintln!("error: unknown kind '{k}' (known: {})", known.join(", "));
             return ExitCode::FAILURE;
         }
     }
-    let active: Vec<&Rule> = rules
-        .iter()
-        .filter(|r| cli.only.is_empty() || cli.only.iter().any(|k| k == &r.kind))
-        .filter(|r| !cli.skip.iter().any(|k| k == &r.kind))
-        .collect();
+    let active = active_rules(&rules, &cli.only, &cli.skip, &cli.include);
+    for kind in needs_include(&rules, &cli.only, &cli.include) {
+        eprintln!("note: {kind} is off by default; add --include {kind} to clean it");
+    }
 
     let roots = if cli.paths.is_empty() {
         vec![PathBuf::from(".")]
@@ -201,6 +211,35 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The rules a run uses. `--only` and `--skip` filter by kind. An opt-in rule
+/// also needs its kind in `--include`, and `--skip` wins over `--include`.
+fn active_rules<'a>(
+    rules: &'a [Rule],
+    only: &[String],
+    skip: &[String],
+    include: &[String],
+) -> Vec<&'a Rule> {
+    rules
+        .iter()
+        .filter(|r| only.is_empty() || only.contains(&r.kind))
+        .filter(|r| !skip.contains(&r.kind))
+        .filter(|r| !r.opt_in || include.contains(&r.kind))
+        .collect()
+}
+
+/// Kinds named in `--only` that clean nothing, because all their rules are
+/// opt-in and the kind is not in `--include`.
+fn needs_include(rules: &[Rule], only: &[String], include: &[String]) -> Vec<String> {
+    only.iter()
+        .filter(|kind| !include.contains(kind))
+        .filter(|kind| {
+            let mut of_kind = rules.iter().filter(|r| &&r.kind == kind).peekable();
+            of_kind.peek().is_some() && of_kind.all(|r| r.opt_in)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Deletes every target. A symlink inside a target is removed, not followed,
 /// so whatever it points to survives.
 fn delete(targets: &[Target]) -> Vec<(&Target, io::Result<()>)> {
@@ -284,11 +323,20 @@ fn scan(dir: &Path, rules: &[&Rule], exclude: &[String], out: &mut Vec<(PathBuf,
             .find(|r| r.matches_dir(name) && r.has_marker(&names) && has_sentinel(r, &path));
         match matched {
             Some(rule) => out.push((path, rule.kind.clone())),
-            // node_modules can be enormous; never walk into one we're not deleting.
+            // Dependency trees can be enormous, and what is inside belongs to
+            // other packages; never walk into one we're not deleting.
             None if name == "node_modules" => {}
+            None if name == "vendor" && has_dependency_manifest(&names) => {}
             None => scan(&path, rules, exclude, out),
         }
     }
+}
+
+/// A manifest whose dependency manager owns a `vendor/` beside it.
+fn has_dependency_manifest(names: &[String]) -> bool {
+    names
+        .iter()
+        .any(|n| matches!(n.as_str(), "composer.json" | "go.mod" | "Gemfile"))
 }
 
 fn has_sentinel(rule: &Rule, dir: &Path) -> bool {
@@ -393,9 +441,9 @@ mod tests {
         fs::write(path, "").unwrap();
     }
 
-    /// Scans `root` with the built-in rules that `keep` accepts, then removes
-    /// `root`. Paths come back relative to `root`, sorted.
-    fn scan_with(
+    /// Scans `root` with the built-in rules that `keep` accepts. Paths come
+    /// back relative to `root`, sorted. Leaves `root` in place.
+    fn collect(
         root: &Path,
         keep: impl Fn(&Rule) -> bool,
         exclude: &[&str],
@@ -405,7 +453,6 @@ mod tests {
         let exclude: Vec<String> = exclude.iter().map(|e| e.to_string()).collect();
         let mut out = Vec::new();
         scan(root, &refs, &exclude, &mut out);
-        fs::remove_dir_all(root).unwrap();
         let mut found: Vec<_> = out
             .into_iter()
             .map(|(path, kind)| {
@@ -422,8 +469,29 @@ mod tests {
         found
     }
 
+    /// Like `collect`, then removes `root`.
+    fn scan_with(
+        root: &Path,
+        keep: impl Fn(&Rule) -> bool,
+        exclude: &[&str],
+    ) -> Vec<(String, String)> {
+        let found = collect(root, keep, exclude);
+        fs::remove_dir_all(root).unwrap();
+        found
+    }
+
+    /// What a run without `--include` finds: every built-in rule but the
+    /// opt-in ones.
     fn found(root: &Path) -> Vec<(String, String)> {
-        scan_with(root, |_| true, &[])
+        scan_with(root, |r| !r.opt_in, &[])
+    }
+
+    fn by_default(r: &Rule) -> bool {
+        !r.opt_in
+    }
+
+    fn everything(_: &Rule) -> bool {
+        true
     }
 
     fn hit(path: &str, kind: &str) -> (String, String) {
@@ -562,23 +630,29 @@ mod tests {
         write(root.join("nim/nimcache/x"));
         write(root.join("dub/dub.json"));
         write(root.join("dub/.dub/x"));
-        assert_eq!(
-            found(&root),
-            [
-                hit("clj/.cpcache", "clojure"),
-                hit("clj/target", "clojure"),
-                hit("cr/lib", "crystal"),
-                hit("dub/.dub", "d"),
-                hit("go/vendor", "go"),
-                hit("nim/nimcache", "nim"),
-                hit("ocaml/_build", "ocaml"),
-                hit("php/vendor", "php"),
-                hit("purs/output", "purescript"),
-                hit("rb/vendor", "ruby"),
-                hit("res/_build", "rescript"),
-                hit("res2/_build", "rescript"),
-            ]
-        );
+        let default = collect(&root, by_default, &[]);
+        let all = collect(&root, everything, &[]);
+        fs::remove_dir_all(&root).unwrap();
+        let always = [
+            hit("clj/.cpcache", "clojure"),
+            hit("clj/target", "clojure"),
+            hit("cr/lib", "crystal"),
+            hit("dub/.dub", "d"),
+            hit("nim/nimcache", "nim"),
+            hit("ocaml/_build", "ocaml"),
+            hit("purs/output", "purescript"),
+            hit("res/_build", "rescript"),
+            hit("res2/_build", "rescript"),
+        ];
+        assert_eq!(default, always);
+        let mut with_opt_in = always.to_vec();
+        with_opt_in.extend([
+            hit("go/vendor", "go"),
+            hit("php/vendor", "php"),
+            hit("rb/vendor", "ruby"),
+        ]);
+        with_opt_in.sort();
+        assert_eq!(all, with_opt_in);
     }
 
     #[test]
@@ -596,16 +670,20 @@ mod tests {
         write(root.join("both/go.mod"));
         write(root.join("both/Gemfile"));
         write(root.join("both/vendor/x"));
-        assert_eq!(
-            found(&root),
-            [
-                hit("both/vendor", "php"),
-                hit("erl/_build", "erlang"),
-                hit("ex/_build", "elixir"),
-                hit("gl/build", "gleam"),
-                hit("java/build", "gradle"),
-            ]
-        );
+        let default = collect(&root, by_default, &[]);
+        let all = collect(&root, everything, &[]);
+        fs::remove_dir_all(&root).unwrap();
+        let always = [
+            hit("erl/_build", "erlang"),
+            hit("ex/_build", "elixir"),
+            hit("gl/build", "gleam"),
+            hit("java/build", "gradle"),
+        ];
+        assert_eq!(default, always);
+        let mut with_opt_in = always.to_vec();
+        with_opt_in.push(hit("both/vendor", "php"));
+        with_opt_in.sort();
+        assert_eq!(all, with_opt_in);
     }
 
     #[test]
@@ -618,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn node_removes_dist_and_leaves_build_and_out() {
+    fn node_dist_is_opt_in_and_build_and_out_stay() {
         let root = scratch("node-ext");
         write(root.join("package.json"));
         write(root.join("dist/app.js"));
@@ -626,8 +704,12 @@ mod tests {
         write(root.join(".angular/cache/x"));
         write(root.join("build/app.js"));
         write(root.join("out/app.js"));
+        let default = collect(&root, by_default, &[]);
+        let all = collect(&root, everything, &[]);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(default, [hit(".angular", "node"), hit(".output", "node")]);
         assert_eq!(
-            found(&root),
+            all,
             [
                 hit(".angular", "node"),
                 hit(".output", "node"),
@@ -681,19 +763,23 @@ mod tests {
         write(root.join("pods/Pods/A"));
         write(root.join("carthage/Cartfile"));
         write(root.join("carthage/Carthage/Build/A"));
-        assert_eq!(
-            found(&root),
-            [
-                hit("book/book", "mdbook"),
-                hit("carthage/Carthage", "carthage"),
-                hit("hugo-yaml/public", "hugo"),
-                hit("hugo/public", "hugo"),
-                hit("jekyll/_site", "jekyll"),
-                hit("pods/Pods", "cocoapods"),
-                hit("sphinx/_build", "sphinx"),
-                hit("tf/.terraform", "terraform"),
-            ]
-        );
+        let default = collect(&root, by_default, &[]);
+        let all = collect(&root, everything, &[]);
+        fs::remove_dir_all(&root).unwrap();
+        let always = [
+            hit("book/book", "mdbook"),
+            hit("carthage/Carthage", "carthage"),
+            hit("hugo-yaml/public", "hugo"),
+            hit("hugo/public", "hugo"),
+            hit("jekyll/_site", "jekyll"),
+            hit("pods/Pods", "cocoapods"),
+            hit("sphinx/_build", "sphinx"),
+        ];
+        assert_eq!(default, always);
+        let mut with_opt_in = always.to_vec();
+        with_opt_in.push(hit("tf/.terraform", "terraform"));
+        with_opt_in.sort();
+        assert_eq!(all, with_opt_in);
     }
 
     #[test]
@@ -741,10 +827,108 @@ mod tests {
     }
 
     #[test]
+    fn vendor_beside_a_manifest_is_not_walked_when_left_alone() {
+        let root = scratch("vendor-walk");
+        // A package inside a plugin's vendor/ that ships its own node_modules.
+        write(root.join("plugin/composer.json"));
+        write(root.join("plugin/vendor/acme/ui/package.json"));
+        write(root.join("plugin/vendor/acme/ui/node_modules/x/i.js"));
+        write(root.join("gomod/go.mod"));
+        write(root.join("gomod/vendor/m/__pycache__/a.pyc"));
+        write(root.join("rails/Gemfile"));
+        write(root.join("rails/vendor/tools/__pycache__/a.pyc"));
+        let default = collect(&root, by_default, &[]);
+        let with_php = collect(&root, |r| !r.opt_in || r.kind == "php", &[]);
+        fs::remove_dir_all(&root).unwrap();
+        assert!(default.is_empty(), "{default:?}");
+        assert_eq!(with_php, [hit("plugin/vendor", "php")]);
+    }
+
+    #[test]
     fn vendor_without_a_project_file_is_still_walked() {
         let root = scratch("loose-vendor");
         write(root.join("vendor/pkg/__pycache__/a.pyc"));
         assert_eq!(found(&root), [hit("vendor/pkg/__pycache__", "python")]);
+    }
+
+    fn kinds(list: &[&str]) -> Vec<String> {
+        list.iter().map(|k| k.to_string()).collect()
+    }
+
+    /// Kind and directories of each rule, for comparing rule selections.
+    fn summary(rules: &[&Rule]) -> Vec<(String, Vec<String>)> {
+        rules
+            .iter()
+            .map(|r| (r.kind.clone(), r.dirs.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn opt_in_rules_need_include() {
+        let rules = rules::builtin_rules();
+        let none = kinds(&[]);
+        let default = active_rules(&rules, &none, &none, &none);
+        assert!(default.iter().all(|r| !r.opt_in));
+        for kind in ["php", "go", "ruby", "terraform"] {
+            assert!(default.iter().all(|r| r.kind != kind), "{kind}");
+        }
+        assert!(default.iter().all(|r| !r.matches_dir("dist")));
+        assert!(default.iter().any(|r| r.matches_dir("node_modules")));
+
+        let with_php = active_rules(&rules, &none, &none, &kinds(&["php"]));
+        assert!(with_php.iter().any(|r| r.kind == "php"));
+        assert!(with_php.iter().all(|r| r.kind != "terraform"));
+        assert_eq!(with_php.len(), default.len() + 1);
+
+        let with_node = active_rules(&rules, &none, &none, &kinds(&["node"]));
+        assert!(with_node.iter().any(|r| r.matches_dir("dist")));
+    }
+
+    #[test]
+    fn skip_wins_over_include_and_only_still_filters() {
+        let rules = rules::builtin_rules();
+        let none = kinds(&[]);
+        let skipped = active_rules(&rules, &none, &kinds(&["php"]), &kinds(&["php"]));
+        assert!(skipped.iter().all(|r| r.kind != "php"));
+
+        let only_php = active_rules(&rules, &kinds(&["php"]), &none, &kinds(&["php"]));
+        assert_eq!(
+            summary(&only_php),
+            [("php".to_string(), kinds(&["vendor"]))]
+        );
+
+        let only_node = active_rules(&rules, &kinds(&["node"]), &none, &none);
+        assert!(only_node.iter().all(|r| r.kind == "node" && !r.opt_in));
+    }
+
+    #[test]
+    fn rules_from_ditch_toml_are_never_opt_in() {
+        let user = rules::parse_rules(
+            "[[rule]]\nkind = \"php\"\nmarkers = [\"artisan\"]\ndirs = [\"vendor\"]\n",
+        )
+        .unwrap();
+        let none = kinds(&[]);
+        let active = active_rules(&user, &none, &none, &none);
+        assert_eq!(summary(&active), [("php".to_string(), kinds(&["vendor"]))]);
+        // opt_in is not a setting a user rule can carry.
+        let err = rules::parse_rules("[[rule]]\nkind = \"x\"\ndirs = [\"y\"]\nopt_in = true\n")
+            .unwrap_err();
+        assert!(err.contains("opt_in"), "{err}");
+    }
+
+    #[test]
+    fn only_an_opt_in_kind_without_include_gets_a_note() {
+        let rules = rules::builtin_rules();
+        let none = kinds(&[]);
+        assert_eq!(needs_include(&rules, &kinds(&["php"]), &none), ["php"]);
+        assert_eq!(
+            needs_include(&rules, &kinds(&["rust", "terraform"]), &none),
+            ["terraform"]
+        );
+        assert!(needs_include(&rules, &kinds(&["php"]), &kinds(&["php"])).is_empty());
+        // node has rules that are on by default, so --only node cleans something.
+        assert!(needs_include(&rules, &kinds(&["node"]), &none).is_empty());
+        assert!(needs_include(&rules, &kinds(&["rust"]), &none).is_empty());
     }
 
     #[test]
